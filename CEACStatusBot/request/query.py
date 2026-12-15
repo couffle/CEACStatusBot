@@ -4,6 +4,18 @@ import time
 
 from CEACStatusBot.captcha import CaptchaHandle, OnnxCaptchaHandle
 
+
+def _check_http_response(response, stage):
+    """Fail closed on denied, throttled or unsuccessful HTTP responses."""
+    if not 200 <= response.status_code < 300:
+        print(f"CEAC HTTP status: {response.status_code}", flush=True)
+        print(f"CEAC request stage: {stage}", flush=True)
+        print(f"CEAC response length: {len(response.content)} bytes", flush=True)
+        raise RuntimeError(
+            f"CEAC HTTP {response.status_code} at {stage}; "
+            "stopping this run without further requests. Check the official website manually."
+        )
+
 def query_status(location, application_num, passport_number, surname, captchaHandle: CaptchaHandle = OnnxCaptchaHandle("captcha.onnx")):
     failCount = 0
     result = {
@@ -30,11 +42,12 @@ def query_status(location, application_num, passport_number, surname, captchaHan
         ROOT = "https://ceac.state.gov"
 
         try:
-            r = session.get(url=f"{ROOT}/ceacstattracker/status.aspx?App=NIV", headers=headers)
-        except Exception as e:
-            print(e)
+            r = session.get(url=f"{ROOT}/ceacstattracker/status.aspx?App=NIV", headers=headers, timeout=(10, 30))
+        except requests.RequestException as e:
+            print(f"CEAC network error: {type(e).__name__}", flush=True)
             continue
 
+        _check_http_response(r, "initial page")
         soup = BeautifulSoup(r.text, features="lxml")
 
         # Find captcha image
@@ -47,11 +60,11 @@ def query_status(location, application_num, passport_number, surname, captchaHan
             print(f"CEAC form present: {soup.find('select', id='Location_Dropdown') is not None}")
             raise RuntimeError("CEAC did not return the expected verification image. Check the official website manually.")
         image_url = ROOT + captcha["src"]
-        img_resp = session.get(image_url)
+        img_resp = session.get(image_url, timeout=(10, 30))
+        _check_http_response(img_resp, "verification image")
 
         # Resolve captcha
         captcha_num = captchaHandle.solve(img_resp.content)
-        print(f"Captcha solved: {captcha_num}")
 
         # Find the correct value for the location dropdown
         location_dropdown = soup.find("select", id="Location_Dropdown")
@@ -100,11 +113,12 @@ def query_status(location, application_num, passport_number, surname, captchaHan
             update_from_current_page(soup, field, data)
 
         try:
-            r = session.post(url=f"{ROOT}/ceacstattracker/status.aspx", headers=headers, data=data)
-        except Exception as e:
-            print(e)
+            r = session.post(url=f"{ROOT}/ceacstattracker/status.aspx", headers=headers, data=data, timeout=(10, 30))
+        except requests.RequestException as e:
+            print(f"CEAC network error: {type(e).__name__}", flush=True)
             continue
 
+        _check_http_response(r, "status response")
         soup = BeautifulSoup(r.text, features="lxml")
         status_tag = soup.find("span", id="ctl00_ContentPlaceHolder1_ucApplicationStatusView_lblStatus")
         if not status_tag:
