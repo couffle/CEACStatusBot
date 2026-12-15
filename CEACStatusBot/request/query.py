@@ -39,6 +39,13 @@ def query_status(location, application_num, passport_number, surname, captchaHan
 
         # Find captcha image
         captcha = soup.find(name="img", id="c_status_ctl00_contentplaceholder1_defaultcaptcha_CaptchaImage")
+        if captcha is None or not captcha.get("src"):
+            print(f"CEAC HTTP status: {r.status_code}")
+            print(f"CEAC Content-Type: {r.headers.get('Content-Type', 'unknown')}")
+            print(f"CEAC response length: {len(r.content)} bytes")
+            print(f"CEAC redirect count: {len(r.history)}")
+            print(f"CEAC form present: {soup.find('select', id='Location_Dropdown') is not None}")
+            raise RuntimeError("CEAC did not return the expected verification image. Check the official website manually.")
         image_url = ROOT + captcha["src"]
         img_resp = session.get(image_url)
 
